@@ -23,6 +23,7 @@ func TestParseSearchQuery(t *testing.T) {
 		{`"pixel perfect" from:ana`, `"pixel perfect"`, "ana", ""},
 		{"release in:#ops from:@ana", "release", "ana", "ops"},
 		{"in:one in:two", "", "", "two"},
+		{"filetype:pdf invoice", "invoice", "", ""},
 	}
 	for _, c := range cases {
 		got := parseSearchQuery(c.in)
@@ -142,5 +143,31 @@ func TestSearchIgnoresDiacritics(t *testing.T) {
 	}
 	if _, _, _, ok := noteSnippet("Lea", noteSearchWords("Léa")); !ok {
 		t.Error("an accented query should match plain text")
+	}
+}
+
+func TestFileTypeFilter(t *testing.T) {
+	cases := []struct{ in, text, ft string }{
+		{"filetype:pdf", "", "pdf"},
+		{"invoice filetype:PDF", "invoice", "pdf"},
+		{"filetype:.pdf march", "march", "pdf"},
+		{"filetype:", "", ""},
+	}
+	for _, c := range cases {
+		got := parseSearchQuery(c.in)
+		if got.Text != c.text || got.FileType != c.ft {
+			t.Errorf("parseSearchQuery(%q) = %+v, want text=%q filetype=%q", c.in, got, c.text, c.ft)
+		}
+	}
+
+	files := []db.Attachment{{Filename: "photo.png"}, {Filename: "Facture mars.PDF"}, {Filename: "notes.pdf"}}
+	if got := fileTypeSnippet(files, "pdf", nil, "here <it> is"); got != "📎 Facture mars.PDF — here &lt;it&gt; is" {
+		t.Errorf("no words: %q", got)
+	}
+	if got := fileTypeSnippet(files, "pdf", noteSearchWords("notes"), ""); got != "📎 <mark>notes</mark>.pdf" {
+		t.Errorf("with words: %q", got)
+	}
+	if hasExt("archive.pdf.zip", "pdf") || !hasExt("A.Pdf", "pdf") {
+		t.Error("hasExt")
 	}
 }

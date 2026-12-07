@@ -250,6 +250,7 @@ Query grammar — filters may appear anywhere, remaining words are the text:
 
 - `from:@ana` or `from:ana` — messages by that display name (case-insensitive).
 - `in:#design` or `in:design` — messages in that channel.
+- `filetype:pdf` (or `filetype:.pdf`, any case) — messages with a file of that extension. Other words are then looked for in the names of those files only (every word in one file's name, case- and accent-insensitive substring), never in the text; with no words, every such message. Its `snippet` leads with `📎 ` and that file's name, matches marked, then ` — ` and the start of the text if there is any. No `notes` come back.
 - Everything else is full-text (Postgres `websearch_to_tsquery`), with every
   word also matched by prefix (`anthropi` finds "anthropic") — the tsvector
   stores unstemmed `simple` lexemes alongside the stemmed `english` ones so

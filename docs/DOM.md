@@ -187,7 +187,7 @@ strings, so the templates are where message/row structure lives.
       #send-btn             submit
 #palette                    Ctrl/⌘+K overlay, JS toggles [hidden]
   #palette-input            <input>
-  #palette-hint             the "from:@user in:#channel" hint line
+  #palette-hint             the "from:@user in:#channel filetype:pdf" hint line
   #palette-results          <ul>; empty query: "Unread" (unmuted conversations
                             with new messages, newest message first, the open
                             one skipped), then "Recent" (device-local history in
@@ -197,6 +197,8 @@ strings, so the templates are where message/row structure lives.
                             and unread ones are skipped) then "Suggested" (drafts…).
                             A recent search row (kind `recent-search`) re-runs
                             it in place; each Recent row has a `.pal-forget` ×
+                            A `filetype:` query lists its hits under "Files"
+                            (not "Messages") and no "Go to" rows.
   #palette-empty            empty state, JS toggles [hidden]
 #drop-overlay               veil over #main while files are dragged over it
                             (fixed, sized to #main by JS, no pointer events):

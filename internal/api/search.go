@@ -13,13 +13,14 @@ import (
 
 // searchQuery is a parsed `q`: the free-text part plus the from:/in: filters.
 type searchQuery struct {
-	Text    string
-	From    string // display name, without the leading @
-	Channel string // channel name, without the leading #
+	Text     string
+	From     string // display name, without the leading @
+	Channel  string // channel name, without the leading #
+	FileType string // file extension, lowercased, without the leading dot
 }
 
-// parseSearchQuery pulls `from:` and `in:` filters out of the query wherever
-// they appear; everything else is free text. A leading @ or # on the value is
+// parseSearchQuery pulls `from:`, `in:` and `filetype:` filters out of the
+// query wherever they appear; everything else is free text. A leading @ or # on the value is
 // optional. The last occurrence of a filter wins.
 func parseSearchQuery(q string) searchQuery {
 	var out searchQuery
@@ -34,6 +35,11 @@ func parseSearchQuery(q string) searchQuery {
 		case strings.HasPrefix(lower, "in:"):
 			if v := cleanFilterValue(tok[len("in:"):]); v != "" {
 				out.Channel = v
+			}
+		case strings.HasPrefix(lower, "filetype:"):
+			v := strings.ToLower(cleanFilterValue(tok[len("filetype:"):]))
+			if v = strings.TrimLeft(v, "."); v != "" {
+				out.FileType = v
 			}
 		default:
 			words = append(words, tok)
@@ -129,6 +135,40 @@ func fileSnippet(files []db.Attachment, words []string, snippet string) string {
 	return snippet
 }
 
+// fileTypeSnippet leads a filetype: result with its first file of that type
+// (named with every word, when there are words), matches marked, then the
+// start of the text if there is any. The text itself was not searched.
+func fileTypeSnippet(files []db.Attachment, ext string, words []string, body string) string {
+	name := ""
+	for _, f := range files {
+		if !hasExt(f.Filename, ext) {
+			continue
+		}
+		if len(words) == 0 {
+			name = html.EscapeString(f.Filename)
+			break
+		}
+		if marked, _, _, ok := noteSnippet(f.Filename, words); ok {
+			name = marked
+			break
+		}
+	}
+	text := html.EscapeString(truncateBody(body))
+	switch {
+	case name == "":
+		return text
+	case strings.TrimSpace(text) == "":
+		return "📎 " + name
+	default:
+		return "📎 " + name + " — " + text
+	}
+}
+
+// hasExt says whether filename ends in .ext (ext lowercased, no dot).
+func hasExt(filename, ext string) bool {
+	return strings.HasSuffix(strings.ToLower(filename), "."+ext)
+}
+
 // truncateBody shortens a plain body used as a snippet when there is no text
 // query to highlight.
 func truncateBody(body string) string {
@@ -151,7 +191,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	q := parseSearchQuery(r.URL.Query().Get("q"))
 	limit := httpx.Clamp(httpx.QueryInt(r, "limit", 30), 1, 100)
 
-	if q.Text == "" && q.From == "" && q.Channel == "" {
+	if q.Text == "" && q.From == "" && q.Channel == "" && q.FileType == "" {
 		httpx.JSON(w, http.StatusOK, map[string]any{"results": []db.SearchResult{}, "notes": []noteHit{}})
 		return nil
 	}
@@ -181,7 +221,17 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	snippet := "left(m.body, 400)"
-	if q.Text != "" {
+	if q.FileType != "" {
+		// Files of that type: the words are looked for in the file names only
+		// (all of them, in one file), never in the text. No words: every
+		// message with such a file, newest first like any search.
+		conds := []string{"a.message_id = m.id",
+			"lower(a.filename) LIKE " + arg("%."+likeEscape(q.FileType))}
+		for _, w := range noteSearchWords(q.Text) {
+			conds = append(conds, "unaccent(a.filename) ILIKE "+arg("%"+likeEscape(w)+"%"))
+		}
+		where = append(where, "EXISTS (SELECT 1 FROM attachments a WHERE "+strings.Join(conds, " AND ")+")")
+	} else if q.Text != "" {
 		p := arg(q.Text)
 		// websearch keeps phrases/or/negation working; the OR'd prefix arm
 		// makes partially-typed words match ("anthropi" finds "anthropic").
@@ -246,9 +296,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 		m.Reactions = []db.Reaction{}
 		res.ChannelID = m.ChannelID
 		res.UserID = m.UserID
-		if q.Text != "" {
+		switch {
+		case q.FileType != "":
+			// Built from the files once they are loaded, below.
+		case q.Text != "":
 			res.Snippet = safeSnippet(raw)
-		} else {
+		default:
 			res.Snippet = html.EscapeString(truncateBody(raw))
 		}
 		msgs = append(msgs, m)
@@ -264,14 +317,18 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	words := noteSearchWords(q.Text)
 	for i := range results {
 		results[i].Message = msgs[i]
-		if q.Text != "" {
+		switch {
+		case q.FileType != "":
+			results[i].Snippet = fileTypeSnippet(msgs[i].Attachments, q.FileType, words, msgs[i].Body)
+		case q.Text != "":
 			results[i].Snippet = fileSnippet(msgs[i].Attachments, words, results[i].Snippet)
 		}
 	}
 
-	// Notes have no author or messages, so from: and in: leave them out.
+	// Notes have no author, messages or files, so from:, in: and filetype:
+	// leave them out.
 	notes := []noteHit{}
-	if q.From == "" && q.Channel == "" {
+	if q.From == "" && q.Channel == "" && q.FileType == "" {
 		if notes, err = s.searchNotes(r.Context(), me, noteSearchWords(q.Text)); err != nil {
 			return err
 		}

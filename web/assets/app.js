@@ -5605,19 +5605,20 @@ function closePalette() {
 }
 
 function parsePaletteQuery(raw) {
-  const out = { from: null, in: null, text: [], raw };
+  const out = { from: null, in: null, filetype: null, text: [], raw };
   for (const tok of raw.trim().split(/\s+/)) {
     if (!tok) continue;
     if (/^from:/i.test(tok)) out.from = tok.slice(5).replace(/^@/, '');
     else if (/^in:/i.test(tok)) out.in = tok.slice(3).replace(/^#/, '');
+    // Files of that type, the words looked for in their names (server side).
+    else if (/^filetype:/i.test(tok)) out.filetype = tok.slice(9).replace(/^\./, '').toLowerCase();
     else out.text.push(tok);
   }
   out.textStr = out.text.join(' ');
-  out.hasFilter = !!(out.from || out.in);
+  out.hasFilter = !!(out.from || out.in || out.filetype);
   return out;
 }
 
-// Tiny subsequence fuzzy matcher; higher is better, -1 = no match.
 // s lowercased without diacritics ("Léa" → "lea"), so typing plain letters
 // finds accented names and the other way round. Character for character (a
 // precomposed letter becomes its base letter), so an index into the folded
@@ -5636,6 +5637,7 @@ function foldText(s) {
   return out;
 }
 
+// Tiny subsequence fuzzy matcher; higher is better, -1 = no match.
 function fuzzyScore(needle, hay) {
   needle = foldText(needle);
   hay = foldText(hay);
@@ -5826,7 +5828,8 @@ function renderPalette() {
       rest.forEach(appendEntry);
     }
   } else {
-    const locals = q.hasFilter && !q.textStr ? [] : localPaletteEntries(q);
+    // A file search names files, not channels or people.
+    const locals = (q.hasFilter && !q.textStr) || q.filetype ? [] : localPaletteEntries(q);
     if (locals.length) {
       list.append(paletteGroupHeader('Go to'));
       locals.forEach(appendEntry);
@@ -5873,7 +5876,7 @@ function renderPalette() {
   }
 
   if (pal.searchResults.length) {
-    list.append(paletteGroupHeader('Messages'));
+    list.append(paletteGroupHeader(q.filetype ? 'Files' : 'Messages'));
     for (const r of pal.searchResults) {
       const li = tpl('tpl-search-result') || tpl('tpl-palette-item');
       if (!li) break;
@@ -5941,6 +5944,10 @@ function renderPaletteHint(q) {
   if (!hint) return;
   pal.completion = null;
   const raw = byId('palette-input') ? byId('palette-input').value : '';
+  if (/(^|\s)filetype:\S*$/i.test(raw)) {
+    hint.textContent = 'filetype:pdf — files of that type; any other words search their names';
+    return;
+  }
   const m = /(^|\s)(from:@?|in:#?)([^\s]*)$/i.exec(raw);
   if (m) {
     const isFrom = m[2].toLowerCase().startsWith('from');
@@ -5970,8 +5977,8 @@ function renderPaletteHint(q) {
     return;
   }
   hint.textContent = q && q.raw.trim()
-    ? 'Enter to open · from:@user in:#channel to filter messages'
-    : 'Jump to a channel or person · # channels · @ people · from:@user in:#channel';
+    ? 'Enter to open · from:@user in:#channel filetype:pdf to filter messages'
+    : 'Jump to a channel or person · # channels · @ people · from:@user in:#channel filetype:pdf';
 }
 
 function applyPaletteCompletion() {
